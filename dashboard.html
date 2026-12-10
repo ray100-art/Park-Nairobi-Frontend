@@ -136,6 +136,14 @@
         #map { width:100%; height:100%; background:#141416; }
         /* Esri's Dark Gray canvas is mid-grey and looked washed out next to the near-black UI */
         body:not(.light) .map-base { filter:brightness(.6) contrast(1.15); }
+        .map-pin-wrap { background:none; border:0; }
+        .map-pin { display:inline-flex; align-items:center; gap:5px; padding:4px 9px 4px 7px; border-radius:7px; color:#fff;
+                   font:700 12px/1.2 Syne,sans-serif; white-space:nowrap; border:2px solid rgba(255,255,255,.9);
+                   box-shadow:0 2px 10px rgba(0,0,0,.55); cursor:pointer; }
+        .map-pin i { font-size:13px; }
+        .map-pin-wrap .map-pin { position:absolute; left:0; bottom:8px; transform:translateX(-50%); }
+        .map-pin::after { content:''; position:absolute; left:50%; bottom:-8px; transform:translateX(-50%);
+                          border:6px solid transparent; border-top-color:rgba(255,255,255,.9); border-bottom:0; }
         .map-overlay { position:absolute; top:12px; right:12px; z-index:500; display:flex; flex-direction:column; gap:6px; }
         .map-pill { background:var(--surface); border:1px solid var(--border); border-radius:7px; padding:6px 12px; font-size:0.75rem; color:var(--muted); display:flex; align-items:center; gap:5px; cursor:pointer; }
         .map-pill:hover { border-color:var(--gold); }
@@ -630,25 +638,48 @@
     function renderMarkers(slots) {
         markers.forEach(function(m){ map.removeLayer(m); });
         markers = [];
+        // Bays in one car park are only metres apart, so one label per car park instead of
+        // a pile of overlapping labels. The popup lists every bay with its own actions.
+        var groups = {};
         slots.forEach(function(slot) {
             if (!slot.latitude || !slot.longitude) return;
-            var color = slot.status==='FREE' ? '#22c55e' : slot.status==='OCCUPIED' ? '#ef4444' : '#f97316';
-            var html  = '<div style="background:' + color + ';color:white;padding:3px 8px;border-radius:6px;font-size:11px;font-weight:700;font-family:Syne,sans-serif;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,0.5)">' + escapeHtml(slot.slotId) + '</div>';
-            var isFree = slot.status === 'FREE';
-            var popup = '<div style="min-width:140px;padding:4px 0">'
-                + '<div style="font-family:Syne,sans-serif;font-weight:700;color:#F5C842;font-size:0.95rem;margin-bottom:3px">' + escapeHtml(slot.slotId) + '</div>'
-                + '<div style="color:#9a9ab0;font-size:0.75rem;margin-bottom:2px">📍 ' + escapeHtml(slot.parkingAreaName || '') + '</div>'
-                + (slot.distanceKm != null ? '<div style="color:#9a9ab0;font-size:0.75rem;margin-bottom:8px">📏 ' + escapeHtml(String(slot.distanceKm)) + ' km away</div>' : '')
-                + '<div style="color:' + color + ';font-weight:600;font-size:0.8rem;margin-bottom:' + (isFree?'10px':'0') + '">' + escapeHtml(slot.status) + '</div>';
-            if (isFree) {
-                popup += '<div style="display:flex;gap:5px">'
-                    + '<button class="map-book-btn" data-book-slot="' + escapeHtml(slot.slotId) + '" data-book-area="' + escapeHtml(slot.parkingAreaName || '') + '" style="flex:2;padding:6px;background:#F5C842;border:none;border-radius:7px;font-weight:700;cursor:pointer;font-size:0.8rem">Book</button>'
-                    + '<button class="map-go-btn" data-go-lat="' + slot.latitude + '" data-go-lon="' + slot.longitude + '" data-go-slot="' + escapeHtml(slot.slotId) + '" style="flex:1;padding:6px;background:#1A1A24;border:1px solid #2a2a38;border-radius:7px;color:#F0EDE8;cursor:pointer;font-size:0.8rem">Go</button>'
-                    + '</div>';
-            }
+            var key = slot.parkingAreaName || (slot.latitude.toFixed(3) + ',' + slot.longitude.toFixed(3));
+            (groups[key] = groups[key] || []).push(slot);
+        });
+        var statusColor = function(st) { return st==='FREE' ? '#22c55e' : st==='OCCUPIED' ? '#ef4444' : '#f97316'; };
+        Object.keys(groups).forEach(function(key) {
+            var bays = groups[key];
+            var free = bays.filter(function(b){ return b.status === 'FREE'; }).length;
+            var reserved = bays.some(function(b){ return b.status !== 'FREE' && b.status !== 'OCCUPIED'; });
+            var color = free > 0 ? '#22c55e' : reserved ? '#f97316' : '#ef4444';
+            var lat = bays.reduce(function(t,b){ return t + b.latitude; }, 0) / bays.length;
+            var lon = bays.reduce(function(t,b){ return t + b.longitude; }, 0) / bays.length;
+            var label = bays.length === 1 ? bays[0].slotId : free + '/' + bays.length + ' free';
+            var html = '<div class="map-pin" style="background:' + color + '">'
+                + '<i class="bi bi-p-square-fill"></i>' + escapeHtml(label) + '</div>';
+
+            var popup = '<div style="min-width:180px;padding:4px 0">'
+                + '<div style="font-family:Syne,sans-serif;font-weight:700;color:#F5C842;font-size:0.95rem;margin-bottom:2px">' + escapeHtml(bays[0].parkingAreaName || 'Parking') + '</div>'
+                + (bays[0].distanceKm != null ? '<div style="color:#9a9ab0;font-size:0.75rem;margin-bottom:8px">📏 ' + escapeHtml(String(bays[0].distanceKm)) + ' km away · ' + free + ' of ' + bays.length + ' free</div>' : '');
+            bays.forEach(function(slot) {
+                var isFree = slot.status === 'FREE';
+                popup += '<div style="display:flex;align-items:center;gap:6px;padding:5px 0;border-top:1px solid #2a2a38">'
+                    + '<span style="flex:1;font-weight:700;font-size:0.8rem">' + escapeHtml(slot.slotId) + '</span>'
+                    + '<span style="color:' + statusColor(slot.status) + ';font-weight:600;font-size:0.72rem">' + escapeHtml(slot.status) + '</span>';
+                if (isFree) {
+                    popup += '<button class="map-book-btn" data-book-slot="' + escapeHtml(slot.slotId) + '" data-book-area="' + escapeHtml(slot.parkingAreaName || '') + '" style="padding:4px 9px;background:#F5C842;border:none;border-radius:6px;font-weight:700;cursor:pointer;font-size:0.75rem">Book</button>'
+                        + '<button class="map-go-btn" data-go-lat="' + slot.latitude + '" data-go-lon="' + slot.longitude + '" data-go-slot="' + escapeHtml(slot.slotId) + '" style="padding:4px 9px;background:#1A1A24;border:1px solid #2a2a38;border-radius:6px;color:#F0EDE8;cursor:pointer;font-size:0.75rem">Go</button>';
+                }
+                popup += '</div>';
+            });
             popup += '</div>';
-            var marker = L.marker([slot.latitude, slot.longitude], {
-                icon: L.divIcon({ html:html, className:'', iconAnchor:[30,12] })
+
+            // Zero-size anchor at the car park; CSS lifts the label above it with a pointer,
+            // so it never covers the driver's own location dot
+            var marker = L.marker([lat, lon], {
+                icon: L.divIcon({ html:html, className:'map-pin-wrap', iconSize:[0,0], iconAnchor:[0,0], popupAnchor:[0,-34] }),
+                title: (bays[0].parkingAreaName || label) + ': ' + free + ' of ' + bays.length + ' free',
+                riseOnHover: true
             }).addTo(map).bindPopup(popup);
             marker.on('popupopen', function() {
                 var pop = marker.getPopup().getElement();
